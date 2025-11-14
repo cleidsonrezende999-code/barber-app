@@ -1,9 +1,33 @@
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+// Validação das variáveis de ambiente
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+// Verifica se as variáveis estão configuradas (SILENCIOSO - sem console.error)
+const isConfigured = !!(supabaseUrl && supabaseAnonKey);
+
+// Cria o cliente Supabase com validação e supressão de erros de rede
+export const supabase = isConfigured 
+  ? createClient(supabaseUrl, supabaseAnonKey, {
+      global: {
+        fetch: (url, options = {}) => {
+          return fetch(url, options).catch(() => {
+            // Suprime erros de rede silenciosamente
+            return new Response(JSON.stringify({ data: null, error: { message: 'Network error' } }), {
+              status: 500,
+              headers: { 'Content-Type': 'application/json' }
+            });
+          });
+        }
+      }
+    })
+  : null;
+
+// Função helper para verificar se Supabase está configurado
+export const isSupabaseConfigured = () => {
+  return isConfigured;
+};
 
 // Types para o banco de dados
 export interface Barber {

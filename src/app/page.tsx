@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
+import { supabase, isSupabaseConfigured } from "@/lib/supabase";
 
 interface Barbershop {
   id: string;
@@ -90,6 +90,14 @@ export default function BarberVip() {
   }, []);
 
   const loadBarbersFromSupabase = async () => {
+    // Verifica se Supabase está configurado
+    if (!isSupabaseConfigured() || !supabase) {
+      // Usa localStorage silenciosamente
+      const savedBarbers = localStorage.getItem("barbers");
+      if (savedBarbers) setBarbers(JSON.parse(savedBarbers));
+      return;
+    }
+
     try {
       const { data, error } = await supabase
         .from('barbers')
@@ -126,14 +134,21 @@ export default function BarberVip() {
         }
       }
     } catch (error) {
-      console.error('Erro ao carregar barbeiros:', error);
-      // Fallback para localStorage
+      // Fallback silencioso para localStorage
       const savedBarbers = localStorage.getItem("barbers");
       if (savedBarbers) setBarbers(JSON.parse(savedBarbers));
     }
   };
 
   const loadAppointmentsFromSupabase = async () => {
+    // Verifica se Supabase está configurado
+    if (!isSupabaseConfigured() || !supabase) {
+      // Usa localStorage silenciosamente
+      const savedAppointments = localStorage.getItem("appointments");
+      if (savedAppointments) setAppointments(JSON.parse(savedAppointments));
+      return;
+    }
+
     try {
       const { data, error } = await supabase
         .from('appointments')
@@ -156,23 +171,23 @@ export default function BarberVip() {
         setAppointments(appointmentsData);
       }
     } catch (error) {
-      console.error('Erro ao carregar agendamentos:', error);
-      // Fallback para localStorage
+      // Fallback silencioso para localStorage
       const savedAppointments = localStorage.getItem("appointments");
       if (savedAppointments) setAppointments(JSON.parse(savedAppointments));
     }
   };
 
   // Função para gerar horários disponíveis baseado no horário de funcionamento do barbeiro
+  // AGORA: Intervalos de 1 HORA (60 minutos)
   const generateTimeSlots = (barberId: string): string[] => {
     const barber = barbers.find(b => b.id === barberId);
     
     // Se não encontrar o barbeiro ou não tiver horário definido, usa horário padrão
     if (!barber || !barber.workingHours) {
       return [
-        "09:00", "09:30", "10:00", "10:30", "11:00", "11:30",
-        "14:00", "14:30", "15:00", "15:30", "16:00", "16:30",
-        "17:00", "17:30", "18:00", "18:30", "19:00"
+        "09:00", "10:00", "11:00",
+        "14:00", "15:00", "16:00",
+        "17:00", "18:00", "19:00"
       ];
     }
 
@@ -186,8 +201,8 @@ export default function BarberVip() {
     const startMinutes = startHour * 60 + startMin;
     const endMinutes = endHour * 60 + endMin;
     
-    // Gera slots de 30 em 30 minutos
-    for (let minutes = startMinutes; minutes < endMinutes; minutes += 30) {
+    // Gera slots de 60 em 60 minutos (1 HORA)
+    for (let minutes = startMinutes; minutes < endMinutes; minutes += 60) {
       const hour = Math.floor(minutes / 60);
       const min = minutes % 60;
       const timeString = `${hour.toString().padStart(2, '0')}:${min.toString().padStart(2, '0')}`;
@@ -248,6 +263,39 @@ export default function BarberVip() {
 
     if (!isTimeSlotAvailable(selectedBarber, selectedDate, selectedTime)) {
       alert("Este horário já está reservado! Escolha outro horário.");
+      return;
+    }
+
+    // Se Supabase não estiver configurado, salva apenas no localStorage
+    if (!isSupabaseConfigured() || !supabase) {
+      const newAppointment: Appointment = {
+        id: Date.now().toString(),
+        barberId: selectedBarber,
+        serviceId: selectedService,
+        date: selectedDate,
+        time: selectedTime,
+        clientName,
+        clientPhone,
+      };
+
+      const updatedAppointments = [...appointments, newAppointment];
+      setAppointments(updatedAppointments);
+      localStorage.setItem("appointments", JSON.stringify(updatedAppointments));
+      
+      setShowSuccessMessage(true);
+      setTimeout(() => {
+        setShowSuccessMessage(false);
+        setSelectedBarber("");
+        setSelectedService("");
+        setSelectedDate("");
+        setSelectedTime("");
+        setClientName("");
+        setClientPhone("");
+        setQuizStep(0);
+        setSelectedState("");
+        setSelectedCity("");
+        setSelectedBarbershopId("");
+      }, 3000);
       return;
     }
 
@@ -749,7 +797,7 @@ export default function BarberVip() {
 
                     <div className="space-y-2 md:col-span-2">
                       <Label htmlFor="time" className="text-[#D4AF37] font-semibold">
-                        Horário
+                        Horário (Duração: 1 hora)
                       </Label>
                       <Select value={selectedTime} onValueChange={setSelectedTime}>
                         <SelectTrigger className="bg-[#0B0B0B] border-[#D4AF37]/30 text-[#F5F5F5] focus:border-[#D4AF37] focus:ring-[#D4AF37]">

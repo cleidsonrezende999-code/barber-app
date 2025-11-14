@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Scissors, Plus, DollarSign, User, LogOut, Store, MapPin, X, Trash2, Calendar, Clock } from "lucide-react";
+import { Scissors, Plus, DollarSign, User, LogOut, Store, MapPin, X, Trash2, Calendar, Clock, BarChart3, CheckCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,14 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { supabase } from "@/lib/supabase";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { supabase, isSupabaseConfigured } from "@/lib/supabase";
 
 interface Barbershop {
   id: string;
@@ -51,6 +58,7 @@ interface Appointment {
   time: string;
   clientName: string;
   clientPhone: string;
+  status?: string;
 }
 
 const serviceTypes = [
@@ -58,6 +66,36 @@ const serviceTypes = [
   { id: "corte-barba", name: "Corte + Barba" },
   { id: "corte-pigmentacao", name: "Corte + Pigmentação" },
   { id: "pezinho", name: "Pezinho" },
+];
+
+const brazilianStates = [
+  { value: "AC", label: "AC - Acre" },
+  { value: "AL", label: "AL - Alagoas" },
+  { value: "AP", label: "AP - Amapá" },
+  { value: "AM", label: "AM - Amazonas" },
+  { value: "BA", label: "BA - Bahia" },
+  { value: "CE", label: "CE - Ceará" },
+  { value: "DF", label: "DF - Distrito Federal" },
+  { value: "ES", label: "ES - Espírito Santo" },
+  { value: "GO", label: "GO - Goiás" },
+  { value: "MA", label: "MA - Maranhão" },
+  { value: "MT", label: "MT - Mato Grosso" },
+  { value: "MS", label: "MS - Mato Grosso do Sul" },
+  { value: "MG", label: "MG - Minas Gerais" },
+  { value: "PA", label: "PA - Pará" },
+  { value: "PB", label: "PB - Paraíba" },
+  { value: "PR", label: "PR - Paraná" },
+  { value: "PE", label: "PE - Pernambuco" },
+  { value: "PI", label: "PI - Piauí" },
+  { value: "RJ", label: "RJ - Rio de Janeiro" },
+  { value: "RN", label: "RN - Rio Grande do Norte" },
+  { value: "RS", label: "RS - Rio Grande do Sul" },
+  { value: "RO", label: "RO - Rondônia" },
+  { value: "RR", label: "RR - Roraima" },
+  { value: "SC", label: "SC - Santa Catarina" },
+  { value: "SP", label: "SP - São Paulo" },
+  { value: "SE", label: "SE - Sergipe" },
+  { value: "TO", label: "TO - Tocantins" },
 ];
 
 export default function AdminPage() {
@@ -108,6 +146,17 @@ export default function AdminPage() {
   };
 
   const loadBarbers = async () => {
+    // SEMPRE carrega do localStorage primeiro (fonte principal de verdade)
+    const savedBarbers = localStorage.getItem("barbers");
+    if (savedBarbers) {
+      setBarbers(JSON.parse(savedBarbers));
+    }
+
+    // Se Supabase configurado, sincroniza também (mas localStorage tem prioridade)
+    if (!isSupabaseConfigured() || !supabase) {
+      return;
+    }
+
     try {
       const { data, error } = await supabase
         .from('barbers')
@@ -116,41 +165,65 @@ export default function AdminPage() {
 
       if (error) throw error;
 
-      if (data) {
+      if (data && data.length > 0) {
         // Converte dados do Supabase para formato local
-        const barbersData: Barber[] = data.map(barber => ({
-          id: barber.id,
-          name: barber.name,
-          specialty: barber.specialty,
-          services: [],
-          barbershopId: '',
-          workingHours: {
-            start: barber.start_time,
-            end: barber.end_time
-          }
-        }));
+        const supabaseBarbersMap = new Map(
+          data.map(barber => [
+            barber.id,
+            {
+              id: barber.id,
+              name: barber.name,
+              specialty: barber.specialty,
+              services: [],
+              barbershopId: '',
+              workingHours: {
+                start: barber.start_time,
+                end: barber.end_time
+              }
+            }
+          ])
+        );
 
-        // Mescla com dados locais
-        const savedBarbers = localStorage.getItem("barbers");
-        if (savedBarbers) {
-          const localBarbers = JSON.parse(savedBarbers);
-          const mergedBarbers = barbersData.map(supabaseBarber => {
-            const localBarber = localBarbers.find((lb: Barber) => lb.name === supabaseBarber.name);
-            return localBarber ? { ...supabaseBarber, services: localBarber.services, barbershopId: localBarber.barbershopId } : supabaseBarber;
-          });
-          setBarbers(mergedBarbers);
-        } else {
-          setBarbers(barbersData);
-        }
+        // Mescla: localStorage tem prioridade total
+        const localBarbers = savedBarbers ? JSON.parse(savedBarbers) : [];
+        const localBarbersMap = new Map(localBarbers.map((b: Barber) => [b.id, b]));
+
+        // Combina: prioriza localStorage, adiciona novos do Supabase
+        const mergedBarbers: Barber[] = [];
+        
+        // Adiciona todos do localStorage (prioridade)
+        localBarbers.forEach((barber: Barber) => {
+          mergedBarbers.push(barber);
+        });
+
+        // Adiciona apenas barbeiros do Supabase que NÃO existem no localStorage
+        supabaseBarbersMap.forEach((supabaseBarber, id) => {
+          if (!localBarbersMap.has(id)) {
+            mergedBarbers.push(supabaseBarber);
+          }
+        });
+
+        // Atualiza estado e localStorage
+        setBarbers(mergedBarbers);
+        localStorage.setItem("barbers", JSON.stringify(mergedBarbers));
       }
     } catch (error) {
-      console.error('Erro ao carregar barbeiros:', error);
-      const savedBarbers = localStorage.getItem("barbers");
-      if (savedBarbers) setBarbers(JSON.parse(savedBarbers));
+      // Fallback silencioso - localStorage já foi carregado
     }
   };
 
   const loadAppointments = async () => {
+    // SEMPRE carrega do localStorage primeiro
+    const savedAppointments = localStorage.getItem("appointments");
+    if (savedAppointments) {
+      setAppointments(JSON.parse(savedAppointments));
+    }
+
+    // Se Supabase configurado, sincroniza também
+    if (!isSupabaseConfigured() || !supabase) {
+      return;
+    }
+
     try {
       const { data, error } = await supabase
         .from('appointments')
@@ -167,14 +240,22 @@ export default function AdminPage() {
           date: apt.date,
           time: apt.time,
           clientName: apt.client_name,
-          clientPhone: apt.client_phone
+          clientPhone: apt.client_phone,
+          status: apt.status || 'pending'
         }));
-        setAppointments(appointmentsData);
+        
+        // Mescla com localStorage (localStorage tem prioridade)
+        const localData = savedAppointments ? JSON.parse(savedAppointments) : [];
+        const localIds = new Set(localData.map((apt: Appointment) => apt.id));
+        
+        const supabaseData = appointmentsData.filter(apt => !localIds.has(apt.id));
+        const mergedData = [...localData, ...supabaseData];
+        
+        setAppointments(mergedData);
+        localStorage.setItem("appointments", JSON.stringify(mergedData));
       }
     } catch (error) {
-      console.error('Erro ao carregar agendamentos:', error);
-      const savedAppointments = localStorage.getItem("appointments");
-      if (savedAppointments) setAppointments(JSON.parse(savedAppointments));
+      // Fallback silencioso
     }
   };
 
@@ -266,6 +347,34 @@ export default function AdminPage() {
         price: parseFloat(price),
       }));
 
+    // Se Supabase não estiver configurado, salva apenas no localStorage
+    if (!isSupabaseConfigured() || !supabase) {
+      const newBarber: Barber = {
+        id: Date.now().toString(),
+        name: newBarberName,
+        specialty: newBarberSpecialty || "Barbeiro",
+        services: services,
+        barbershopId: selectedBarbershop,
+        workingHours: {
+          start: workingHoursStart,
+          end: workingHoursEnd,
+        },
+      };
+
+      const updatedBarbers = [...barbers, newBarber];
+      setBarbers(updatedBarbers);
+      localStorage.setItem("barbers", JSON.stringify(updatedBarbers));
+      
+      setNewBarberName("");
+      setNewBarberSpecialty("");
+      setSelectedServices({});
+      setWorkingHoursStart("08:00");
+      setWorkingHoursEnd("18:00");
+      
+      alert("Barbeiro adicionado com sucesso!");
+      return;
+    }
+
     try {
       // Salvar no Supabase
       const { data, error } = await supabase
@@ -295,6 +404,7 @@ export default function AdminPage() {
           },
         };
 
+        // Atualiza estado e localStorage
         const updatedBarbers = [...barbers, newBarber];
         setBarbers(updatedBarbers);
         localStorage.setItem("barbers", JSON.stringify(updatedBarbers));
@@ -330,7 +440,7 @@ export default function AdminPage() {
     alert("Preço atualizado com sucesso!");
   };
 
-  const handleRemoveBarber = (barberId: string) => {
+  const handleRemoveBarber = async (barberId: string) => {
     const barberToRemove = barbers.find(b => b.id === barberId);
     
     if (!barberToRemove) {
@@ -338,7 +448,7 @@ export default function AdminPage() {
       return;
     }
 
-    // Remove o barbeiro
+    // Remove do localStorage
     const updatedBarbers = barbers.filter(b => b.id !== barberId);
     setBarbers(updatedBarbers);
     localStorage.setItem("barbers", JSON.stringify(updatedBarbers));
@@ -347,9 +457,47 @@ export default function AdminPage() {
     const updatedAppointments = appointments.filter(apt => apt.barberId !== barberId);
     setAppointments(updatedAppointments);
     localStorage.setItem("appointments", JSON.stringify(updatedAppointments));
+
+    // Se Supabase configurado, remove também de lá
+    if (isSupabaseConfigured() && supabase) {
+      try {
+        await supabase
+          .from('barbers')
+          .delete()
+          .eq('id', barberId);
+      } catch (error) {
+        // Erro silencioso - localStorage já foi atualizado
+      }
+    }
     
     setConfirmDeleteBarber(null);
     alert(`Barbeiro "${barberToRemove.name}" removido com sucesso!`);
+  };
+
+  const handleCompleteAppointment = async (appointmentId: string) => {
+    // Atualiza no localStorage (fonte principal)
+    const updatedAppointments = appointments.map(apt =>
+      apt.id === appointmentId
+        ? { ...apt, status: 'completed' }
+        : apt
+    );
+    
+    setAppointments(updatedAppointments);
+    localStorage.setItem("appointments", JSON.stringify(updatedAppointments));
+
+    // Se Supabase configurado, atualiza também
+    if (isSupabaseConfigured() && supabase) {
+      try {
+        await supabase
+          .from('appointments')
+          .update({ status: 'completed' })
+          .eq('id', appointmentId);
+      } catch (error) {
+        // Erro silencioso - localStorage já foi atualizado
+      }
+    }
+    
+    alert("Serviço concluído com sucesso!");
   };
 
   const getShopBarbers = (shopId: string) => {
@@ -357,7 +505,8 @@ export default function AdminPage() {
   };
 
   const getBarberAppointments = (barberId: string) => {
-    return appointments.filter(apt => apt.barberId === barberId);
+    // Retorna apenas agendamentos pendentes (não concluídos)
+    return appointments.filter(apt => apt.barberId === barberId && apt.status !== 'completed');
   };
 
   const getServiceName = (serviceId: string) => {
@@ -389,14 +538,23 @@ export default function AdminPage() {
             </div>
           </div>
           
-          <Button
-            onClick={handleLogout}
-            variant="outline"
-            className="border-[#D4AF37]/30 text-[#D4AF37] hover:bg-[#D4AF37]/10"
-          >
-            <LogOut className="w-4 h-4 mr-2" />
-            Sair
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              onClick={() => router.push("/admin/dashboard")}
+              className="bg-gradient-to-r from-[#D4AF37] to-[#FFD700] hover:from-[#FFD700] hover:to-[#D4AF37] text-[#0B0B0B] font-semibold"
+            >
+              <BarChart3 className="w-4 h-4 mr-2" />
+              Dashboard Barbeiro
+            </Button>
+            <Button
+              onClick={handleLogout}
+              variant="outline"
+              className="border-[#D4AF37]/30 text-[#D4AF37] hover:bg-[#D4AF37]/10"
+            >
+              <LogOut className="w-4 h-4 mr-2" />
+              Sair
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -428,12 +586,22 @@ export default function AdminPage() {
                   placeholder="Cidade"
                   className="bg-[#0B0B0B] border-[#D4AF37]/30 text-[#F5F5F5] placeholder:text-[#F5F5F5]/40"
                 />
-                <Input
-                  value={newShopState}
-                  onChange={(e) => setNewShopState(e.target.value)}
-                  placeholder="Estado (UF)"
-                  className="bg-[#0B0B0B] border-[#D4AF37]/30 text-[#F5F5F5] placeholder:text-[#F5F5F5]/40"
-                />
+                <Select value={newShopState} onValueChange={setNewShopState}>
+                  <SelectTrigger className="bg-[#0B0B0B] border-[#D4AF37]/30 text-[#F5F5F5]">
+                    <SelectValue placeholder="Selecione o estado (UF)" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[#1a1a1a] border-[#D4AF37]/30">
+                    {brazilianStates.map((state) => (
+                      <SelectItem 
+                        key={state.value} 
+                        value={state.value}
+                        className="text-[#F5F5F5] focus:bg-[#D4AF37]/20 focus:text-[#F5F5F5]"
+                      >
+                        {state.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
                 <Input
                   value={newShopPhone}
                   onChange={(e) => setNewShopPhone(e.target.value)}
@@ -758,11 +926,11 @@ export default function AdminPage() {
                                     </div>
                                   )}
 
-                                  {/* Seção de Agendamentos */}
+                                  {/* Seção de Agendamentos Pendentes */}
                                   <div className="pt-3 border-t border-[#D4AF37]/10">
                                     <div className="flex items-center justify-between mb-2">
                                       <Label className="text-[#D4AF37] text-xs font-semibold">
-                                        Agendamentos:
+                                        Agendamentos Pendentes:
                                       </Label>
                                       <span className="text-xs text-[#FFD700] font-bold">
                                         {barberAppointments.length} total
@@ -770,14 +938,14 @@ export default function AdminPage() {
                                     </div>
                                     
                                     {barberAppointments.length > 0 ? (
-                                      <div className="space-y-2 max-h-48 overflow-y-auto">
+                                      <div className="space-y-2 max-h-64 overflow-y-auto">
                                         {barberAppointments.map((apt) => (
-                                          <div key={apt.id} className="bg-[#1a1a1a] p-2 rounded text-xs">
-                                            <div className="flex items-center justify-between mb-1">
+                                          <div key={apt.id} className="bg-[#1a1a1a] p-3 rounded text-xs">
+                                            <div className="flex items-center justify-between mb-2">
                                               <span className="text-[#F5F5F5] font-semibold">{apt.clientName}</span>
                                               <span className="text-[#D4AF37]">{getServiceName(apt.serviceId)}</span>
                                             </div>
-                                            <div className="flex items-center gap-3 text-[#F5F5F5]/60">
+                                            <div className="flex items-center gap-3 text-[#F5F5F5]/60 mb-2">
                                               <span className="flex items-center gap-1">
                                                 <Calendar className="w-3 h-3" />
                                                 {formatDate(apt.date)}
@@ -787,15 +955,23 @@ export default function AdminPage() {
                                                 {apt.time}
                                               </span>
                                             </div>
-                                            <div className="text-[#F5F5F5]/50 mt-1">
+                                            <div className="text-[#F5F5F5]/50 mb-3">
                                               {apt.clientPhone}
                                             </div>
+                                            <Button
+                                              onClick={() => handleCompleteAppointment(apt.id)}
+                                              size="sm"
+                                              className="w-full bg-[#4ADE80] hover:bg-[#22C55E] text-[#0B0B0B] font-semibold"
+                                            >
+                                              <CheckCircle className="w-3 h-3 mr-2" />
+                                              Concluir Serviço
+                                            </Button>
                                           </div>
                                         ))}
                                       </div>
                                     ) : (
                                       <p className="text-xs text-[#F5F5F5]/40 text-center py-2">
-                                        Nenhum agendamento
+                                        Nenhum agendamento pendente
                                       </p>
                                     )}
                                   </div>
